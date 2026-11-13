@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "notes": "An example, as interactive-review writes it.",
+  "operations": [
+    { "op": "rename", "kind": "folder", "path": "raw", "name": "source" },
+    { "op": "rename", "kind": "file", "path": "source/scan a.csv", "name": "scan_a.csv" },
+    { "op": "create_folder", "path": "archive" },
+    { "op": "move", "kind": "file", "path": "provenance.json", "to": "archive" }
+  ],
+  "files": [
+    { "from": "raw/scan a.csv", "to": "source/scan_a.csv", "size": 23 },
+    { "from": "provenance.json", "to": "archive/provenance.json", "size": 132 }
+  ]
+}
