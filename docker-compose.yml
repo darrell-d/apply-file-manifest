@@ -1,0 +1,16 @@
+services:
+  processor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - dev.env
+    # The credentials and dataset come from the shell (see the Makefile), so
+    # they are never written to a file.
+    environment:
+      - SESSION_TOKEN
+      - DATASET_ID
+      - DATASET_FOLDER
+    volumes:
+      - ./sample-input:/data/input:ro
+      - ./data/output:/data/output

@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=https://schemas.pennsieve.io/app-manifest/v1.json
+# What this app is, for the app store and the workflow builder.
+schemaVersion: "1.0"
+application:
+  name: Apply file manifest
+  description: >-
+    Carries out a manifest of file operations on the run's Pennsieve dataset:
+    creating folders, renaming, and moving files and folders, in the order the
+    manifest lists them. Made for the manifest the interactive-review file
+    organizer writes. Every operation is checked against the dataset before any
+    is carried out, so a manifest that doesn't fit changes nothing.
+  type: processor
+  tags: [files, organize]
+
+runtime:
+  cpu: 256
+  memory: 512
+  computeTypes: [standard]
+  timeoutSeconds: 900
+
+parameters:
+  - name: DRY_RUN
+    type: boolean
+    description: >-
+      Work out and report every change without making it. Use it for a first
+      run on a dataset.
+    defaultValue: false
+    required: false
+  - name: DATASET_FOLDER
+    type: string
+    description: >-
+      The folder in the dataset that the manifest's paths start from, such as
+      study/session-1. Leave empty when they start at the top of the dataset.
+    defaultValue: ""
+    required: false
+
+inputs:
+  - name: manifest
+    description: >-
+      manifest.json with the operations to carry out (create_folder, rename,
+      move), each path being where the file or folder is after the operations
+      before it.
+    mediaTypes: [application/json]
+    required: true
+
+# Written to its own folder, OUTPUT_DIR/report/.
+outputs:
+  - name: report
+    description: >-
+      report.json: each operation with whether it was done and the package it
+      changed.
+    mediaTypes: [application/json]

@@ -1,0 +1,117 @@
+"""Carrying out a manifest on a dataset: what changes, and what stops it
+before anything does."""
+
+import json
+import os
+import tempfile
+import unittest
+
+from processor.main import run
+from tests.fakes import FakeDataset
+
+DATASET = ["notes.txt", "raw/scan a.csv", "raw/scan_b.csv", "sub-01/volumes.csv", "study/raw/x.csv"]
+
+# What interactive-review's file organizer writes.
+OPERATIONS = [
+    {"op": "rename", "kind": "folder", "path": "raw", "name": "source"},
+    {"op": "rename", "kind": "file", "path": "source/scan a.csv", "name": "scan_a.csv"},
+    {"op": "create_folder", "path": "archive"},
+    {"op": "move", "kind": "file", "path": "notes.txt", "to": "archive"},
+    {"op": "move", "kind": "folder", "path": "archive", "to": "source"},
+    {"op": "move", "kind": "file", "path": "source/scan_b.csv", "to": ""},
+]
+
+
+class ApplyTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.input_dir = tmp.name
+
+    def run_manifest(self, api, operations, files=None, dry_run=False, folder=""):
+        # As a workflow hands it over: in the manifest output's own folder.
+        os.makedirs(os.path.join(self.input_dir, "manifest"), exist_ok=True)
+        with open(os.path.join(self.input_dir, "manifest", "manifest.json"), "w") as f:
+            json.dump({"version": 1, "operations": operations, "files": files or []}, f)
+        cfg = {"input_dir": self.input_dir, "dry_run": dry_run, "folder": folder, "run_id": "run-1", "dataset_id": ""}
+        return run(api, cfg)
+
+    def test_operations_are_carried_out_in_order(self):
+        api = FakeDataset(DATASET)
+        code, report = self.run_manifest(api, OPERATIONS, files=[
+            {"from": "raw/scan a.csv", "to": "source/scan_a.csv"},
+            {"from": "notes.txt", "to": "source/archive/notes.txt"},
+            {"from": "raw/scan_b.csv", "to": "scan_b.csv"},
+        ])
+        self.assertEqual(code, 0)
+        self.assertEqual(api.paths(), [
+            "scan_b.csv", "source/archive/notes.txt", "source/scan_a.csv", "study/raw/x.csv", "sub-01/volumes.csv",
+        ])
+        self.assertEqual([call[0] for call in api.calls], ["rename", "rename", "create_folder", "move", "move", "move"])
+        self.assertEqual({entry["status"] for entry in report["operations"]}, {"done"})
+        # The folder the manifest made is known by its new id afterwards.
+        self.assertTrue(report["operations"][2]["package"].startswith("N:collection:"))
+
+    def test_a_dry_run_plans_everything_and_changes_nothing(self):
+        api = FakeDataset(DATASET)
+        code, report = self.run_manifest(api, OPERATIONS, dry_run=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(api.calls, [])
+        self.assertEqual({entry["status"] for entry in report["operations"]}, {"planned"})
+        self.assertTrue(report["dryRun"])
+
+    def test_paths_start_from_the_dataset_folder(self):
+        api = FakeDataset(DATASET)
+        code, _ = self.run_manifest(api, [{"op": "rename", "kind": "folder", "path": "raw", "name": "source"}], folder="study")
+        self.assertEqual(code, 0)
+        self.assertIn("study/source/x.csv", api.paths())
+        self.assertIn("raw/scan a.csv", api.paths())
+
+    def test_a_manifest_that_does_not_fit_the_dataset_changes_nothing(self):
+        cases = {
+            "a path that isn't there": [OPERATIONS[0], {"op": "rename", "path": "raw/scan a.csv", "name": "x.csv"}],
+            "a name already taken": [OPERATIONS[0], {"op": "rename", "path": "source/scan a.csv", "name": "scan_b.csv"}],
+            "a folder that already exists": [OPERATIONS[0], {"op": "create_folder", "path": "sub-01"}],
+            "a move into a file": [OPERATIONS[0], {"op": "move", "path": "notes.txt", "to": "source/scan_b.csv"}],
+            "a move onto a taken name": [{"op": "create_folder", "path": "raw/sub-01"}, {"op": "move", "path": "sub-01", "to": "raw"}],
+            "a folder into itself": [OPERATIONS[0], {"op": "move", "path": "source", "to": "source"}],
+            "a file the manifest calls a folder": [OPERATIONS[0], {"op": "rename", "kind": "folder", "path": "notes.txt", "name": "n"}],
+            "an operation this app doesn't do": [OPERATIONS[0], {"op": "delete", "path": "notes.txt"}],
+        }
+        for name, operations in cases.items():
+            api = FakeDataset(DATASET)
+            with self.assertRaises(Exception, msg=name) as raised:
+                self.run_manifest(api, operations)
+            self.assertIn("operation 2", str(raised.exception), name)
+            self.assertEqual(api.calls, [], name)
+
+    def test_a_result_the_operations_do_not_give_changes_nothing(self):
+        api = FakeDataset(DATASET)
+        with self.assertRaises(Exception) as raised:
+            self.run_manifest(api, OPERATIONS[:1], files=[{"from": "raw/scan a.csv", "to": "source/scan_a.csv"}])
+        self.assertIn("would not exist", str(raised.exception))
+        self.assertEqual(api.calls, [])
+
+    def test_a_failure_part_way_stops_and_says_how_far_it_got(self):
+        api = FakeDataset(DATASET)
+        api.fail_on = 3
+        code, report = self.run_manifest(api, OPERATIONS)
+        self.assertEqual(code, 1)
+        self.assertEqual([entry["status"] for entry in report["operations"]],
+                         ["done", "done", "failed", "planned", "planned", "planned"])
+        self.assertEqual(len(api.calls), 2)
+        self.assertIn("the API said no", report["error"])
+
+    def test_an_operation_that_changes_nothing_is_not_sent(self):
+        api = FakeDataset(DATASET)
+        code, report = self.run_manifest(api, [
+            {"op": "rename", "path": "notes.txt", "name": "notes.txt"},
+            {"op": "move", "path": "notes.txt", "to": ""},
+        ])
+        self.assertEqual(code, 0)
+        self.assertEqual(api.calls, [])
+        self.assertEqual({entry["status"] for entry in report["operations"]}, {"nothing to do"})
+
+
+if __name__ == "__main__":
+    unittest.main()

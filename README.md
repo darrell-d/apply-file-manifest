@@ -1,0 +1,116 @@
+# apply-file-manifest
+
+A Pennsieve app that carries out a manifest of file operations on the run's
+dataset: creating folders, renaming, and moving files and folders. It is the
+second half of a pair:
+
+```
+interactive-review            apply-file-manifest (this)
+a person rearranges     ─▶    does the same to the
+files in the browser          packages in the dataset
+   manifest.json
+```
+
+[interactive-review](https://github.com/darrell-d/interactive-review) pauses a
+workflow, lets a person rename and rearrange files, and writes what they did
+as `manifest.json`. This app reads that manifest and makes the changes in
+Pennsieve, as the person who started the run.
+
+## The manifest it reads
+
+```json
+{
+  "version": 1,
+  "operations": [
+    { "op": "rename", "kind": "folder", "path": "raw", "name": "source" },
+    { "op": "create_folder", "path": "archive" },
+    { "op": "move", "kind": "file", "path": "provenance.json", "to": "archive" }
+  ],
+  "files": [
+    { "from": "provenance.json", "to": "archive/provenance.json" }
+  ]
+}
+```
+
+| Operation | Does | In Pennsieve |
+|---|---|---|
+| `create_folder` | makes the folder at `path` | `POST /packages` (a Collection) |
+| `rename` | gives the file or folder at `path` the new `name` | `PUT /packages/{id}` |
+| `move` | puts the file or folder at `path` into the folder `to` (`""` is the top) | `POST /data/move` |
+
+Operations run in order, and each `path` is where the thing is after the
+operations before it. `files`, when present, is where each file should be at
+the end; the app checks its plan against it.
+
+## How it runs
+
+1. **Plan.** It reads the dataset's folders as needed and finds the package
+   each operation means, keeping track of how earlier operations change the
+   paths. Nothing is changed. If any operation can't be carried out (nothing
+   at a path, a name already taken, a folder moved into itself) or the result
+   wouldn't match `files`, it stops here and the dataset is untouched.
+2. **Apply.** It makes each change, in order. A failure part way stops it;
+   what was already done stays done, and the report says how far it got.
+
+It writes `OUTPUT_DIR/report/report.json`: each operation with its status
+(`done`, `planned`, `failed`, `nothing to do`) and the package it changed.
+
+## Parameters
+
+| Parameter | |
+|---|---|
+| `DRY_RUN` | `true` plans and reports without changing anything. Use it for a first run on a dataset. Default `false`. |
+| `DATASET_FOLDER` | The folder in the dataset the manifest's paths start from. Empty (the default) when they start at the top of the dataset. |
+
+## Things to know
+
+- **The manifest's paths must line up with the dataset's.** The manifest
+  speaks in paths, not package ids. They are the paths the files had in the
+  interactive step's input folder, so that step's files must have been placed
+  at their paths in the dataset (the run's "keep the paths in the source"
+  choice), or `DATASET_FOLDER` must name the folder they were picked from.
+  If they don't line up, the plan fails and nothing is changed.
+- **Names are matched exactly**, against the names packages have in
+  Pennsieve.
+- **It is not undone on failure.** The plan makes a failure during apply
+  unlikely, but if the API refuses a change half way, the earlier changes
+  stay. The operations are renames and moves, so they can be put back by hand.
+- **It acts as the person who started the run**, with the session token the
+  platform hands the step. That token is about an hour old at most when the
+  run starts, and this step may run long after it (the step before it waits
+  for a person), so an expired token is refreshed once with the run's refresh
+  token.
+- **The dataset is the run's.** A manifest about files from another dataset
+  isn't supported.
+
+## Running it locally
+
+```sh
+make test       # unit tests: no network, nothing to install
+
+# Plan sample-input's manifest against a real dataset. Changes nothing.
+DATASET_ID=N:dataset:... make dry-run
+```
+
+`make dry-run` needs `mint-token` and Docker. Locally the app only ever
+plans (`DRY_RUN=true` in `dev.env`); edit `sample-input/manifest/manifest.json`
+to fit the dataset you point it at.
+
+## Project structure
+
+```
+processor/
+  main.py        # find the manifest, plan, apply unless DRY_RUN, write the report
+  plan.py        # the picture of the dataset's folders; plan and apply
+  pennsieve.py   # the API calls, and refreshing an expired session token
+app.yml
+Dockerfile
+docker-compose.yml / dev.env / Makefile   # local dev
+sample-input/    # an example manifest
+tests/           # against a dataset in memory (tests/fakes.py) and a fake HTTP layer
+```
+
+## Publishing
+
+As for any app: the Pennsieve GitHub App on the repository, then a release
+(`v0.1.0` for the first).
