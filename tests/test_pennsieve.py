@@ -38,6 +38,8 @@ class FakeHTTP:
         answer = self.answers.pop(0)
         if isinstance(answer, int):
             raise urllib.error.HTTPError(req.full_url, answer, "no", {}, io.BytesIO(b"denied"))
+        if isinstance(answer, Exception):
+            raise answer
         return Response(json.dumps(answer).encode())
 
     def sent(self, i):
@@ -94,6 +96,13 @@ class PennsieveTest(unittest.TestCase):
         with self.assertRaises(ApiError):
             client(http).run_dataset("run-1")
         self.assertEqual(len(http.requests), 3)
+
+    def test_an_api_that_can_not_be_reached_is_said_plainly(self):
+        # What a step on a node without internet access gets.
+        unreachable = urllib.error.URLError("[Errno -2] Name or service not known")
+        with self.assertRaises(ApiError) as raised:
+            client(FakeHTTP(unreachable)).run_dataset("run-1")
+        self.assertIn("could not reach api2.test", str(raised.exception))
 
     def test_without_a_refresh_token_a_refusal_is_an_error(self):
         with self.assertRaises(ApiError):

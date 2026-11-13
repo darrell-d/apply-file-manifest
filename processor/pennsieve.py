@@ -38,8 +38,15 @@ class Pennsieve:
     def _send(self, method, url, body=None, headers=None):
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
-        with self._open(req, timeout=60) as resp:
-            text = resp.read().decode()
+        try:
+            with self._open(req, timeout=60) as resp:
+                text = resp.read().decode()
+        except urllib.error.HTTPError:
+            raise  # an answer from the API: the callers decide what it means
+        except urllib.error.URLError as e:
+            # No answer at all: no route out, or the name didn't resolve.
+            host = urllib.parse.urlsplit(url).netloc
+            raise ApiError(f"could not reach {host} ({e.reason}): does this compute node have internet access?") from e
         return json.loads(text) if text.strip() else {}
 
     def _request(self, method, url, body=None):

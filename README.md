@@ -80,6 +80,10 @@ It writes `OUTPUT_DIR/report/report.json`: each operation with its status
   run starts, and this step may run long after it (the step before it waits
   for a person), so an expired token is refreshed once with the run's refresh
   token.
+- **It needs a compute node with internet access.** The Pennsieve API is
+  reached over the internet, and a compliant-mode node gives its steps no way
+  out. Run it on a secure-mode node; on a compliant one it stops at once and
+  says so.
 - **The dataset is the run's.** A manifest about files from another dataset
   isn't supported.
 

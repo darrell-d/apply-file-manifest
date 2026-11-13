@@ -132,6 +132,12 @@ def main():
     if not cfg["input_dir"] or not cfg["output_dir"]:
         log.error("INPUT_DIR and OUTPUT_DIR must be set")
         return 2
+    # A compliant-mode compute node gives its steps no way out to the
+    # internet, and the Pennsieve API is only reachable that way.
+    if os.environ.get("DEPLOYMENT_MODE") == "compliant":
+        log.error("nothing was changed: this compute node is in compliant mode, where a step has no internet "
+                  "access and so can't reach the Pennsieve API. Run the workflow on a secure-mode compute node.")
+        return 1
     token = os.environ.get("SESSION_TOKEN", "")
     if not token:
         log.error("SESSION_TOKEN must be set")
