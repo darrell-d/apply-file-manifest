@@ -9,6 +9,8 @@ class FakeDataset:
         self.nodes = {}   # id -> {"name", "folder", "parent"}
         self.calls = []   # every change asked for, in order
         self.fail_on = None
+        self.views = {}   # (view id, version) -> its entries
+        self.view_calls = []
         self._next = 0
         for path in paths:
             parent = None
@@ -43,6 +45,10 @@ class FakeDataset:
 
     def run_dataset(self, run_id):
         return "N:dataset:1"
+
+    def view_entries(self, view_id, version):
+        self.view_calls.append((view_id, version))
+        return self.views[(view_id, version)]
 
     def children(self, dataset_id, folder_id):
         return [

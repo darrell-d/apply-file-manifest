@@ -11,7 +11,9 @@ Pennsieve runs it with:
   OUTPUT_DIR         where report/report.json is written
   DRY_RUN            "true": work everything out and report it, change nothing
   DATASET_FOLDER     the folder in the dataset the manifest's paths start
-                     from; empty for the top of the dataset
+                     from. Empty: the folder the files were picked from,
+                     when the manifest names the dataset view they came from
+                     ("view"), else the top of the dataset
   EXECUTION_RUN_ID   the run, whose dataset is the one changed
   SESSION_TOKEN, REFRESH_TOKEN, PENNSIEVE_API_HOST, PENNSIEVE_API_HOST2
                      the platform's, to call the API as whoever started the run
@@ -27,7 +29,7 @@ import os
 import sys
 
 from processor.pennsieve import ApiError, Pennsieve
-from processor.plan import PlanError, Tree, apply, check_result, plan
+from processor.plan import PlanError, Tree, apply, check_result, picked_folder, plan
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 log = logging.getLogger("apply-file-manifest")
@@ -63,20 +65,31 @@ def run(api, cfg):
     dataset_id = cfg["dataset_id"] or api.run_dataset(cfg["run_id"])
     if not dataset_id:
         raise PlanError("the run has no dataset to change")
+    # Files picked for a run arrive flat, without the folder they're in, so
+    # the manifest's paths start from that folder, not the top of the
+    # dataset. The view the manifest names says which folder it is.
+    folder, view = cfg["folder"], manifest.get("view")
+    if not folder and view:
+        try:
+            view_id, version = str(view["id"]), int(view["version"])
+        except (TypeError, KeyError, ValueError):
+            raise PlanError('the manifest\'s "view" needs an id and a version') from None
+        folder = picked_folder(api.view_entries(view_id, version), dataset_id)
+        log.info("the files were picked from %r in the dataset", folder or "/")
     report = {
         "dataset": dataset_id,
-        "folder": cfg["folder"],
+        "folder": folder,
         "dryRun": cfg["dry_run"],
         "operations": [{**op, "status": "not checked"} for op in operations],
     }
-    log.info("dataset %s, folder %r: %d operation(s)%s", dataset_id, cfg["folder"] or "/", len(operations),
+    log.info("dataset %s, folder %r: %d operation(s)%s", dataset_id, folder or "/", len(operations),
              " (dry run)" if cfg["dry_run"] else "")
 
     # 1. Plan: find what each operation means in the dataset. Changes nothing.
     tree = Tree(api, dataset_id)
-    base = tree.find(tree.root, cfg["folder"])
+    base = tree.find(tree.root, folder)
     if not base.folder:
-        raise PlanError(f"DATASET_FOLDER {cfg['folder']!r} isn't a folder")
+        raise PlanError(f"{folder!r} isn't a folder of the dataset")
     steps = plan(tree, base, operations)
     check_result(tree, base, manifest.get("files"))
     # An operation that changes nothing here (a rename to the same name) has

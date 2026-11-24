@@ -60,16 +60,21 @@ It writes `OUTPUT_DIR/report/report.json`: each operation with its status
 | Parameter | |
 |---|---|
 | `DRY_RUN` | `true` plans and reports without changing anything. Use it for a first run on a dataset. Default `false`. |
-| `DATASET_FOLDER` | The folder in the dataset the manifest's paths start from. Empty (the default) when they start at the top of the dataset. |
+| `DATASET_FOLDER` | The folder in the dataset the manifest's paths start from. Empty (the default): the folder the files were picked from, when the manifest names the dataset view they came from (`view`); otherwise the top of the dataset. |
 
 ## Things to know
 
 - **The manifest's paths must line up with the dataset's.** The manifest
-  speaks in paths, not package ids. They are the paths the files had in the
-  interactive step's input folder, so that step's files must have been placed
-  at their paths in the dataset (the run's "keep the paths in the source"
-  choice), or `DATASET_FOLDER` must name the folder they were picked from.
-  If they don't line up, the plan fails and nothing is changed.
+  speaks in paths, not package ids: the paths the files had in the
+  interactive step's input folder. Files picked for a run arrive there flat,
+  without the folder they're in (`a.mef` for `ieeg/a.mef`). When the manifest
+  names the dataset view the files came from (`"view": {"id", "version"}`,
+  which interactive-review writes from v0.3.0), the app asks views-service
+  where each file is and starts the paths from that folder (`ieeg`).
+- **Files picked from several folders are refused.** Flat paths can't say
+  which folder each file is in, so nothing is changed. Pick from one folder,
+  or set `DATASET_FOLDER` yourself.
+- If the paths don't line up, the plan fails and nothing is changed.
 - **Names are matched exactly**, against the names packages have in
   Pennsieve.
 - **It is not undone on failure.** The plan makes a failure during apply

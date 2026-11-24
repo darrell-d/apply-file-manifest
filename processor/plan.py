@@ -62,6 +62,42 @@ class Tree:
         return "/".join(reversed(parts))
 
 
+# A dataset view lists the files picked for a run under files/.
+VIEW_FILES = "files/"
+
+
+def picked_folder(entries, dataset_id):
+    """The folder of the dataset a view's files were picked from.
+
+    A view hands a step its files flat, as they were picked: files/a.mef,
+    whatever folder a.mef is in (sourcePath, say ieeg/a.mef). The manifest's
+    paths are the flat ones, so they only mean something in the dataset when
+    every file is at <one folder>/<its flat path>. That folder is returned
+    ("" for the top); files picked from several folders are refused."""
+    folders = {}
+    for entry in entries:
+        crate, source = entry.get("cratePath") or "", entry.get("sourcePath") or ""
+        if not crate.startswith(VIEW_FILES):
+            continue  # the view's records and other metadata, not picked files
+        if entry.get("datasetId") != dataset_id:
+            raise PlanError(f"the view holds files of another dataset ({entry.get('datasetId')})")
+        flat = crate[len(VIEW_FILES):]
+        if source == flat:
+            folder = ""
+        elif source.endswith("/" + flat):
+            folder = source[: -len(flat) - 1]
+        else:
+            raise PlanError(f"{flat!r} is {source!r} in the dataset, which isn't that path in any folder")
+        folders.setdefault(folder, flat)
+    if len(folders) > 1:
+        names = ", ".join(repr(f or "/") for f in sorted(folders))
+        raise PlanError(
+            f"the files were picked from more than one folder of the dataset ({names}), so the manifest's "
+            "paths don't say where each one is. Pick files from one folder, or set DATASET_FOLDER"
+        )
+    return next(iter(folders), "")
+
+
 def plan(tree, base, operations):
     """Check every operation against the tree, below the folder base, and
     return the steps to apply: [{"operation", "do", ...nodes}]. The tree ends

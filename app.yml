@@ -30,7 +30,8 @@ parameters:
     type: string
     description: >-
       The folder in the dataset that the manifest's paths start from, such as
-      study/session-1. Leave empty when they start at the top of the dataset.
+      study/session-1. Leave empty to use the folder the files were picked
+      from, or the top of the dataset when the manifest doesn't say.
     defaultValue: ""
     required: false
 

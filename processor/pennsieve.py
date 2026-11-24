@@ -14,6 +14,8 @@ log = logging.getLogger("apply-file-manifest")
 
 # How many of a folder's children are asked for at a time.
 PAGE = 100
+# How many of a view's entries are asked for at a time (views-service's most).
+VIEW_PAGE = 1000
 
 
 class ApiError(Exception):
@@ -94,6 +96,19 @@ class Pennsieve:
         """The dataset of a workflow run."""
         run = self._request("GET", f"{self.api_host2}/compute/workflows/runs/{urllib.parse.quote(run_id)}")
         return run.get("datasetId", "")
+
+    def view_entries(self, view_id, version):
+        """A dataset view version's files: [{"cratePath", "sourcePath",
+        "datasetId", ...}], where cratePath is the file's path in the view
+        and sourcePath its path in the dataset."""
+        base = f"{self.api_host2}/views/{urllib.parse.quote(str(view_id))}/versions/{int(version)}/entries"
+        found, offset = [], 0
+        while True:
+            page = self._request("GET", f"{base}?offset={offset}&limit={VIEW_PAGE}").get("entries") or []
+            found += page
+            if len(page) < VIEW_PAGE:
+                return found
+            offset += VIEW_PAGE
 
     def children(self, dataset_id, folder_id):
         """What's in a folder (folder_id None: the top of the dataset):

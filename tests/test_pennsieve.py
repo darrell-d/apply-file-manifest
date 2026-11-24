@@ -52,6 +52,14 @@ def client(http, refresh_token="refresh-1"):
 
 
 class PennsieveTest(unittest.TestCase):
+    def test_a_views_entries_are_read_a_page_at_a_time(self):
+        full = [{"cratePath": f"files/{n}.mef"} for n in range(1000)]
+        http = FakeHTTP({"entries": full, "totalCount": 1001}, {"entries": [{"cratePath": "files/last.mef"}]})
+        entries = client(http).view_entries("view 1", 2)
+        self.assertEqual(len(entries), 1001)
+        self.assertEqual(http.sent(0)[:2], ("GET", "https://api2.test/views/view%201/versions/2/entries?offset=0&limit=1000"))
+        self.assertEqual(http.sent(1)[1], "https://api2.test/views/view%201/versions/2/entries?offset=1000&limit=1000")
+
     def test_the_changes_are_sent_as_the_web_app_sends_them(self):
         http = FakeHTTP({"content": {"id": "N:collection:9"}}, {}, {"success": ["N:package:1"], "failures": []}, {"success": []})
         api = client(http)

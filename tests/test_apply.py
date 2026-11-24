@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from processor.main import run
+from processor.plan import PlanError, picked_folder
 from tests.fakes import FakeDataset
 
 DATASET = ["notes.txt", "raw/scan a.csv", "raw/scan_b.csv", "sub-01/volumes.csv", "study/raw/x.csv"]
@@ -28,11 +29,14 @@ class ApplyTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.input_dir = tmp.name
 
-    def run_manifest(self, api, operations, files=None, dry_run=False, folder=""):
+    def run_manifest(self, api, operations, files=None, dry_run=False, folder="", view=None):
         # As a workflow hands it over: in the manifest output's own folder.
+        manifest = {"version": 1, "operations": operations, "files": files or []}
+        if view:
+            manifest["view"] = view
         os.makedirs(os.path.join(self.input_dir, "manifest"), exist_ok=True)
         with open(os.path.join(self.input_dir, "manifest", "manifest.json"), "w") as f:
-            json.dump({"version": 1, "operations": operations, "files": files or []}, f)
+            json.dump(manifest, f)
         cfg = {"input_dir": self.input_dir, "dry_run": dry_run, "folder": folder, "run_id": "run-1", "dataset_id": ""}
         return run(api, cfg)
 
@@ -66,6 +70,63 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("study/source/x.csv", api.paths())
         self.assertIn("raw/scan a.csv", api.paths())
+
+    # Files picked for a run arrive flat (files/a.mef), whatever folder of
+    # the dataset they're in (ieeg/a.mef).
+    def picked(self, *sources, dataset="N:dataset:1"):
+        return [
+            {"cratePath": "files/" + s.split("/")[-1], "sourcePath": s, "datasetId": dataset} for s in sources
+        ] + [{"cratePath": "metadata/files.csv", "sourcePath": "", "datasetId": dataset}]
+
+    def test_paths_start_from_the_folder_the_files_were_picked_from(self):
+        api = FakeDataset(["ieeg/a.mef", "ieeg/b.mef", "notes.txt"])
+        api.views[("view-1", 2)] = self.picked("ieeg/a.mef", "ieeg/b.mef")
+        code, report = self.run_manifest(api, [
+            {"op": "create_folder", "path": "archive"},
+            {"op": "move", "kind": "file", "path": "a.mef", "to": "archive"},
+            {"op": "rename", "kind": "file", "path": "b.mef", "name": "b2.mef"},
+        ], files=[{"from": "a.mef", "to": "archive/a.mef"}, {"from": "b.mef", "to": "b2.mef"}],
+            view={"id": "view-1", "version": 2})
+        self.assertEqual(code, 0)
+        self.assertEqual(api.paths(), ["ieeg/archive/a.mef", "ieeg/b2.mef", "notes.txt"])
+        self.assertEqual(report["folder"], "ieeg")
+
+    def test_files_picked_from_several_folders_change_nothing(self):
+        api = FakeDataset(["ieeg/a.mef", "raw/b.mef"])
+        api.views[("view-1", 1)] = self.picked("ieeg/a.mef", "raw/b.mef")
+        with self.assertRaises(PlanError) as raised:
+            self.run_manifest(api, [{"op": "rename", "path": "a.mef", "name": "c.mef"}], view={"id": "view-1", "version": 1})
+        self.assertIn("more than one folder of the dataset ('ieeg', 'raw')", str(raised.exception))
+        self.assertEqual(api.calls, [])
+
+    def test_a_dataset_folder_that_is_set_is_used_as_it_is(self):
+        api = FakeDataset(DATASET)
+        code, _ = self.run_manifest(api, [{"op": "rename", "kind": "folder", "path": "raw", "name": "source"}],
+                                    folder="study", view={"id": "view-1", "version": 1})
+        self.assertEqual(code, 0)
+        self.assertIn("study/source/x.csv", api.paths())
+        self.assertEqual(api.view_calls, [])
+
+    def test_a_view_the_manifest_does_not_name_properly_changes_nothing(self):
+        api = FakeDataset(DATASET)
+        with self.assertRaises(PlanError):
+            self.run_manifest(api, OPERATIONS, view={"id": "view-1"})
+        self.assertEqual(api.calls, [])
+
+    def test_where_picked_files_are_in_the_dataset(self):
+        ds = "N:dataset:1"
+        self.assertEqual(picked_folder(self.picked("a.mef", "b.mef"), ds), "")
+        self.assertEqual(picked_folder(self.picked("study/ieeg/a.mef"), ds), "study/ieeg")
+        self.assertEqual(picked_folder([], ds), "")
+        # A picked folder arrives with its own name, from wherever it is.
+        folder = [{"cratePath": "files/raw/a.csv", "sourcePath": "study/raw/a.csv", "datasetId": ds}]
+        self.assertEqual(picked_folder(folder, ds), "study")
+        with self.assertRaises(PlanError) as raised:
+            picked_folder(self.picked("ieeg/a.mef", dataset="N:dataset:2"), ds)
+        self.assertIn("another dataset", str(raised.exception))
+        renamed = [{"cratePath": "files/a.mef", "sourcePath": "ieeg/other.mef", "datasetId": ds}]
+        with self.assertRaises(PlanError):
+            picked_folder(renamed, ds)
 
     def test_a_manifest_that_does_not_fit_the_dataset_changes_nothing(self):
         cases = {
