@@ -45,13 +45,17 @@ interactive-review's "Arrange as an ESDS dataset" asks for a placeholder for
 each file its layout expects but doesn't have: `.dataset_description.json`
 for a missing `dataset_description.json`. The Pennsieve API can make a folder
 but not a file, so this app writes each placeholder as a small text file to
-`OUTPUT_DIR/placeholders/`, at its path from the top of the dataset
-(`placeholders/raw mef/primary/sub-1/.sub-1_sessions.tsv`).
+`OUTPUT_DIR/placeholders/`, at its path below the folder the manifest's
+paths start from: `placeholders/primary/sub-1/.sub-1_sessions.tsv` for files
+picked from `raw mef`.
 
 To get them into the dataset, link this step's **`placeholders`** output to
-the workflow's **Pennsieve Dataset** target and leave the target's folder
-empty. The target imports them into the folders this step made. A dry run
-writes none.
+the workflow's **Pennsieve Dataset** target and set the target's folder to
+that same folder (`raw mef`; the step's log names it). The target imports
+them into the folders this step made. A dry run writes none.
+
+Before v0.3.1 the paths were from the top of the dataset, which only worked
+with an empty target folder.
 
 Operations run in order, and each `path` is where the thing is after the
 operations before it. `files`, when present, is where each file should be at

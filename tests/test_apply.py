@@ -157,15 +157,21 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(api.paths(), ["notes.txt", "raw mef/primary/sub-1/A1.mef"])
         # Only the real changes went to the API: two folders, a rename, a move.
         self.assertEqual([call[0] for call in api.calls], ["create_folder", "create_folder", "rename", "move"])
-        self.assertEqual(self.written(), [
-            "raw mef/.dataset_description.json", "raw mef/primary/sub-1/.sub-1_sessions.tsv",
-        ])
-        self.assertEqual(report["placeholders"], [
-            "raw mef/.dataset_description.json", "raw mef/primary/sub-1/.sub-1_sessions.tsv",
-        ])
+        # Below the folder the files were picked from: the dataset target
+        # puts that folder back in front (its target folder).
+        self.assertEqual(self.written(), [".dataset_description.json", "primary/sub-1/.sub-1_sessions.tsv"])
+        self.assertEqual(report["placeholders"], [".dataset_description.json", "primary/sub-1/.sub-1_sessions.tsv"])
+        self.assertEqual(report["folder"], "raw mef")
         self.assertEqual({entry["status"] for entry in report["operations"]}, {"done"})
-        with open(os.path.join(self.output_dir, "placeholders", "raw mef", ".dataset_description.json")) as f:
+        with open(os.path.join(self.output_dir, "placeholders", ".dataset_description.json")) as f:
             self.assertEqual(f.read(), "Placeholder: dataset_description.json has not been added yet.\n")
+
+    def test_placeholders_for_the_top_of_the_dataset_have_their_whole_path(self):
+        api = FakeDataset(["a.mef"])
+        code, report = self.run_manifest(api, self.ESDS)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.written(), [".dataset_description.json", "primary/sub-1/.sub-1_sessions.tsv"])
+        self.assertEqual(report["folder"], "")
 
     def test_a_dry_run_writes_no_placeholders(self):
         api = FakeDataset(["a.mef"])

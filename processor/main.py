@@ -6,7 +6,7 @@ operations (create_folder, rename, move) a person did to the step's files, in
 order. This app does the same to the packages in the dataset. A create_file
 is a placeholder for a file that is missing: the API can't make a file, so
 those are written to OUTPUT_DIR/placeholders/ for the workflow's dataset
-target to import.
+target to import, with the manifest's folder as its target folder.
 
 Pennsieve runs it with:
 
@@ -62,19 +62,21 @@ def describe(op):
     return f"move {op.get('path')!r} into {(op.get('to') or '/')!r}"
 
 
-def write_placeholders(output_dir, tree, steps):
+def write_placeholders(output_dir, tree, base, steps):
     """Write the manifest's placeholders (create_file) as files, and return
     their paths.
 
     The Pennsieve API can't make a file, only folders, so these go to this
-    step's "placeholders" output, at their paths from the top of the dataset.
-    The workflow's dataset target then imports that output into the dataset,
-    where they land in the folders made above."""
+    step's "placeholders" output, at their paths below the folder the
+    manifest's paths start from (base). The workflow's dataset target, with
+    that folder as its target folder, then imports the output into the
+    dataset, where they land in the folders made above."""
+    start = tree.path(base)
     paths = []
     for step in steps:
         if step["do"] != "create_file":
             continue
-        path = tree.path(step["node"])
+        path = tree.path(step["node"])[len(start):].lstrip("/")
         full = os.path.join(output_dir, PLACEHOLDERS, *path.split("/"))
         os.makedirs(os.path.dirname(full), exist_ok=True)
         missing = step["operation"].get("for") or step["node"].name.lstrip(".")
@@ -155,14 +157,15 @@ def run(api, cfg):
         log.error("stopped after %d of %d change(s): %s", finished, len(steps), e)
         return 1, report
     # 3. The placeholders, as files for the dataset target to import.
-    report["placeholders"] = write_placeholders(cfg["output_dir"], tree, steps)
+    report["placeholders"] = write_placeholders(cfg["output_dir"], tree, base, steps)
     for step in steps:
         if step["node"].placeholder:
             entries[id(step["operation"])]["status"] = "done"
     if report["placeholders"]:
-        log.info("wrote %d placeholder(s) to this step's %r output, at their paths from the top of the dataset. "
-                 "They reach the dataset through the workflow's Pennsieve Dataset step: give it this output, "
-                 "and leave its target folder empty", len(report["placeholders"]), PLACEHOLDERS)
+        log.info("wrote %d placeholder(s) to this step's %r output, at their paths below %r. They reach the "
+                 "dataset through the workflow's Pennsieve Dataset step: give it this output, and %s",
+                 len(report["placeholders"]), PLACEHOLDERS, folder or "the top of the dataset",
+                 f"set its target folder to {folder!r}" if folder else "leave its target folder empty")
     log.info("all %d change(s) made", len(steps))
     return 0, report
 

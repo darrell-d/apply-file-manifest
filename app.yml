@@ -49,9 +49,10 @@ outputs:
   - name: placeholders
     description: >-
       The placeholders the manifest asks for (create_file): a small file for
-      each file that is missing, at its path from the top of the dataset.
-      Link this output to the workflow's Pennsieve Dataset target, with no
-      target folder, and they land in the folders this step made.
+      each file that is missing, at its path below the folder the files were
+      picked from. Link this output to the workflow's Pennsieve Dataset
+      target, with that folder as its target folder, and they land in the
+      folders this step made.
   - name: report
     description: >-
       report.json: each operation with whether it was done and the package it
