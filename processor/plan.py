@@ -28,6 +28,9 @@ class Node:
         self.folder = folder
         self.parent = parent
         self.children = children  # {name: Node}; None until read from the API
+        # A file the manifest makes as a placeholder for one that's missing.
+        # It isn't in the dataset, so nothing about it is sent to the API.
+        self.placeholder = False
 
 
 class Tree:
@@ -106,15 +109,17 @@ def plan(tree, base, operations):
     for n, op in enumerate(operations, start=1):
         try:
             what, path = op.get("op"), op.get("path") or ""
-            if what == "create_folder":
+            if what in ("create_folder", "create_file"):
                 parent, name = tree.find(base, posixpath.dirname(path)), posixpath.basename(path)
                 if not parent.folder:
                     raise PlanError(f"{posixpath.dirname(path)!r} isn't a folder")
                 if not name or name in tree.children(parent):
                     raise PlanError(f"{path!r} already exists")
-                node = Node(None, name, True, parent, {})
+                folder = what == "create_folder"
+                node = Node(None, name, folder, parent, {} if folder else None)
+                node.placeholder = not folder
                 parent.children[name] = node
-                steps.append({"operation": op, "do": "create_folder", "node": node, "parent": parent, "name": name})
+                steps.append({"operation": op, "do": what, "node": node, "parent": parent, "name": name})
                 continue
 
             node = tree.find(base, path)
@@ -172,10 +177,15 @@ def check_result(tree, base, files):
 
 def apply(api, dataset_id, steps, done):
     """Make each planned change, calling done(step) after each. A folder the
-    plan made gets its id when it's created, so later steps can use it."""
+    plan made gets its id when it's created, so later steps can use it. A
+    placeholder is only in the plan's picture: the API can't make a file, so
+    it's written out afterwards (main.write_placeholders) from where the
+    picture has it by then."""
     for step in steps:
         node = step["node"]
-        if step["do"] == "create_folder":
+        if node.placeholder:
+            pass
+        elif step["do"] == "create_folder":
             node.id = api.create_folder(dataset_id, step["name"], step["parent"].id)
         elif step["do"] == "rename":
             api.rename(node.id, step["name"])

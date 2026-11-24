@@ -37,6 +37,21 @@ Pennsieve, as the person who started the run.
 | `create_folder` | makes the folder at `path` | `POST /packages` (a Collection) |
 | `rename` | gives the file or folder at `path` the new `name` | `PUT /packages/{id}` |
 | `move` | puts the file or folder at `path` into the folder `to` (`""` is the top) | `POST /data/move` |
+| `create_file` | a placeholder for a file that is missing | none: written to the `placeholders` output (below) |
+
+### Placeholders
+
+interactive-review's "Arrange as an ESDS dataset" asks for a placeholder for
+each file its layout expects but doesn't have: `.dataset_description.json`
+for a missing `dataset_description.json`. The Pennsieve API can make a folder
+but not a file, so this app writes each placeholder as a small text file to
+`OUTPUT_DIR/placeholders/`, at its path from the top of the dataset
+(`placeholders/raw mef/primary/sub-1/.sub-1_sessions.tsv`).
+
+To get them into the dataset, link this step's **`placeholders`** output to
+the workflow's **Pennsieve Dataset** target and leave the target's folder
+empty. The target imports them into the folders this step made. A dry run
+writes none.
 
 Operations run in order, and each `path` is where the thing is after the
 operations before it. `files`, when present, is where each file should be at

@@ -27,7 +27,8 @@ class ApplyTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.input_dir = tmp.name
+        self.input_dir = os.path.join(tmp.name, "input")
+        self.output_dir = os.path.join(tmp.name, "output")
 
     def run_manifest(self, api, operations, files=None, dry_run=False, folder="", view=None):
         # As a workflow hands it over: in the manifest output's own folder.
@@ -37,8 +38,16 @@ class ApplyTest(unittest.TestCase):
         os.makedirs(os.path.join(self.input_dir, "manifest"), exist_ok=True)
         with open(os.path.join(self.input_dir, "manifest", "manifest.json"), "w") as f:
             json.dump(manifest, f)
-        cfg = {"input_dir": self.input_dir, "dry_run": dry_run, "folder": folder, "run_id": "run-1", "dataset_id": ""}
+        cfg = {"input_dir": self.input_dir, "output_dir": self.output_dir, "dry_run": dry_run, "folder": folder,
+               "run_id": "run-1", "dataset_id": ""}
         return run(api, cfg)
+
+    def written(self):
+        """The files in the placeholders output, as paths."""
+        root = os.path.join(self.output_dir, "placeholders")
+        return sorted(
+            os.path.relpath(os.path.join(d, name), root) for d, _, names in os.walk(root) for name in names
+        )
 
     def test_operations_are_carried_out_in_order(self):
         api = FakeDataset(DATASET)
@@ -127,6 +136,70 @@ class ApplyTest(unittest.TestCase):
         renamed = [{"cratePath": "files/a.mef", "sourcePath": "ieeg/other.mef", "datasetId": ds}]
         with self.assertRaises(PlanError):
             picked_folder(renamed, ds)
+
+    # A placeholder (create_file) stands in for a file that is missing. The
+    # API can't make a file, so it's written to the placeholders output.
+    ESDS = [
+        {"op": "create_folder", "path": "primary"},
+        {"op": "create_folder", "path": "primary/sub-1"},
+        {"op": "rename", "kind": "file", "path": "a.mef", "name": "A1.mef"},
+        {"op": "move", "kind": "file", "path": "A1.mef", "to": "primary/sub-1"},
+        {"op": "create_file", "path": ".dataset_description.json", "for": "dataset_description.json"},
+        {"op": "create_file", "path": "primary/sub-1/.sessions.tsv", "for": "sub-1_sessions.tsv"},
+        {"op": "rename", "kind": "file", "path": "primary/sub-1/.sessions.tsv", "name": ".sub-1_sessions.tsv"},
+    ]
+
+    def test_placeholders_are_written_out_at_their_paths_in_the_dataset(self):
+        api = FakeDataset(["raw mef/a.mef", "notes.txt"])
+        api.views[("view-1", 1)] = self.picked("raw mef/a.mef")
+        code, report = self.run_manifest(api, self.ESDS, view={"id": "view-1", "version": 1})
+        self.assertEqual(code, 0)
+        self.assertEqual(api.paths(), ["notes.txt", "raw mef/primary/sub-1/A1.mef"])
+        # Only the real changes went to the API: two folders, a rename, a move.
+        self.assertEqual([call[0] for call in api.calls], ["create_folder", "create_folder", "rename", "move"])
+        self.assertEqual(self.written(), [
+            "raw mef/.dataset_description.json", "raw mef/primary/sub-1/.sub-1_sessions.tsv",
+        ])
+        self.assertEqual(report["placeholders"], [
+            "raw mef/.dataset_description.json", "raw mef/primary/sub-1/.sub-1_sessions.tsv",
+        ])
+        self.assertEqual({entry["status"] for entry in report["operations"]}, {"done"})
+        with open(os.path.join(self.output_dir, "placeholders", "raw mef", ".dataset_description.json")) as f:
+            self.assertEqual(f.read(), "Placeholder: dataset_description.json has not been added yet.\n")
+
+    def test_a_dry_run_writes_no_placeholders(self):
+        api = FakeDataset(["a.mef"])
+        code, report = self.run_manifest(api, self.ESDS, dry_run=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(api.calls, [])
+        self.assertEqual(self.written(), [])
+        self.assertEqual({entry["status"] for entry in report["operations"]}, {"planned"})
+
+    def test_a_placeholder_where_something_is_changes_nothing(self):
+        api = FakeDataset(["a.mef", ".dataset_description.json"])
+        with self.assertRaises(PlanError) as raised:
+            self.run_manifest(api, self.ESDS)
+        self.assertIn("operation 5", str(raised.exception))
+        self.assertEqual(api.calls, [])
+        self.assertEqual(self.written(), [])
+
+    def test_a_failure_part_way_writes_no_placeholders(self):
+        api = FakeDataset(["a.mef"])
+        api.fail_on = 2
+        code, report = self.run_manifest(api, self.ESDS)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.written(), [])
+        self.assertNotIn("placeholders", report)
+        self.assertEqual([entry["status"] for entry in report["operations"]],
+                         ["done", "failed", "planned", "planned", "planned", "planned", "planned"])
+
+    def test_a_failure_after_a_placeholder_is_not_blamed_on_it(self):
+        api = FakeDataset(["a.mef"])
+        api.fail_on = 1
+        code, report = self.run_manifest(api, [self.ESDS[4], self.ESDS[2]])
+        self.assertEqual(code, 1)
+        self.assertEqual([entry["status"] for entry in report["operations"]], ["to write", "failed"])
+        self.assertEqual(self.written(), [])
 
     def test_a_manifest_that_does_not_fit_the_dataset_changes_nothing(self):
         cases = {

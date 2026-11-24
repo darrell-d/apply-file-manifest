@@ -3,12 +3,15 @@ Carries out a manifest of file operations on the run's Pennsieve dataset.
 
 The manifest is the one interactive-review's file organizer writes: a list of
 operations (create_folder, rename, move) a person did to the step's files, in
-order. This app does the same to the packages in the dataset.
+order. This app does the same to the packages in the dataset. A create_file
+is a placeholder for a file that is missing: the API can't make a file, so
+those are written to OUTPUT_DIR/placeholders/ for the workflow's dataset
+target to import.
 
 Pennsieve runs it with:
 
   INPUT_DIR          the folder holding manifest.json (anywhere below it)
-  OUTPUT_DIR         where report/report.json is written
+  OUTPUT_DIR         where report/report.json and placeholders/ are written
   DRY_RUN            "true": work everything out and report it, change nothing
   DATASET_FOLDER     the folder in the dataset the manifest's paths start
                      from. Empty: the folder the files were picked from,
@@ -34,8 +37,9 @@ from processor.plan import PlanError, Tree, apply, check_result, picked_folder, 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 log = logging.getLogger("apply-file-manifest")
 
-# The output declared in app.yml.
+# The outputs declared in app.yml.
 REPORT = "report"
+PLACEHOLDERS = "placeholders"
 
 
 def find_manifest(input_dir):
@@ -51,9 +55,33 @@ def find_manifest(input_dir):
 def describe(op):
     if op.get("op") == "create_folder":
         return f"create folder {op.get('path')!r}"
+    if op.get("op") == "create_file":
+        return f"make the placeholder {op.get('path')!r}"
     if op.get("op") == "rename":
         return f"rename {op.get('path')!r} to {op.get('name')!r}"
     return f"move {op.get('path')!r} into {(op.get('to') or '/')!r}"
+
+
+def write_placeholders(output_dir, tree, steps):
+    """Write the manifest's placeholders (create_file) as files, and return
+    their paths.
+
+    The Pennsieve API can't make a file, only folders, so these go to this
+    step's "placeholders" output, at their paths from the top of the dataset.
+    The workflow's dataset target then imports that output into the dataset,
+    where they land in the folders made above."""
+    paths = []
+    for step in steps:
+        if step["do"] != "create_file":
+            continue
+        path = tree.path(step["node"])
+        full = os.path.join(output_dir, PLACEHOLDERS, *path.split("/"))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        missing = step["operation"].get("for") or step["node"].name.lstrip(".")
+        with open(full, "w") as out:
+            out.write(f"Placeholder: {missing} has not been added yet.\n")
+        paths.append(path)
+    return paths
 
 
 def run(api, cfg):
@@ -108,6 +136,11 @@ def run(api, cfg):
 
     def done(step):
         entry = entries[id(step["operation"])]
+        if step["node"].placeholder:
+            # Written below, once the folders are there. Not "planned" any
+            # more, so a failure after this isn't pinned on it.
+            entry["status"] = "to write"
+            return
         entry["status"] = "done"
         entry["package"] = step["node"].id
         log.info("done: %s (%s)", describe(step["operation"]), step["node"].id)
@@ -121,6 +154,15 @@ def run(api, cfg):
         finished = sum(1 for entry in report["operations"] if entry["status"] == "done")
         log.error("stopped after %d of %d change(s): %s", finished, len(steps), e)
         return 1, report
+    # 3. The placeholders, as files for the dataset target to import.
+    report["placeholders"] = write_placeholders(cfg["output_dir"], tree, steps)
+    for step in steps:
+        if step["node"].placeholder:
+            entries[id(step["operation"])]["status"] = "done"
+    if report["placeholders"]:
+        log.info("wrote %d placeholder(s) to this step's %r output, at their paths from the top of the dataset. "
+                 "They reach the dataset through the workflow's Pennsieve Dataset step: give it this output, "
+                 "and leave its target folder empty", len(report["placeholders"]), PLACEHOLDERS)
     log.info("all %d change(s) made", len(steps))
     return 0, report
 
